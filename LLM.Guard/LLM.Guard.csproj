@@ -1,7 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFrameworks>net8.0</TargetFrameworks>
+    <TargetFrameworks>net10.0</TargetFrameworks>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
   </PropertyGroup>
@@ -25,7 +25,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="HNSW" Version="24.9.52330" />
-    <PackageReference Include="SentenceTransformers.ArcticXs" Version="24.9.52194" />
+    <PackageReference Include="HNSW" Version="26.12.9686" />
+    <PackageReference Include="MessagePack" Version="4.1.1" />
+    <PackageReference Include="SentenceTransformers.ArcticXs" Version="26.10.6453" />
   </ItemGroup>
 </Project>

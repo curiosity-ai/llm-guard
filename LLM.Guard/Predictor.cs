@@ -20,17 +20,12 @@ public sealed class Predictor
         using (var homoglyphs = ResourceLoader.OpenResource(typeof(Predictor).Assembly, "homoglyphs.txt"))
         using (var homoglyphsReader = new StreamReader(homoglyphs))
         {
-            var parameters = new SmallWorld<EncodedPrompt, float>.Parameters()
-            {
-                M = 20,
-                ConstructionPruning = 200,
-                LevelLambda = 1 / Math.Log(40),
-                ExpandBestSelection = true,
-                NeighbourHeuristic = NeighbourSelectionHeuristic.SelectSimple,
-            };
-
             _items = MessagePackSerializer.Deserialize<EncodedPrompt[]>(prompts);
-            _graph = SmallWorld<EncodedPrompt, float>.DeserializeGraph(_items, DistanceHelper.EncodedPromptDistance, DefaultRandomGenerator.Instance, hnswGraph);
+            var (graph, itemsNotInGraph) = SmallWorld<EncodedPrompt, float>.DeserializeGraph(_items, DistanceHelper.EncodedPromptDistance, DefaultRandomGenerator.Instance, hnswGraph);
+
+            if (itemsNotInGraph.Length > 0) throw new InvalidDataException($"hnsw-graph.bin does not match prompts.bin: {itemsNotInGraph.Length} prompts are not in the graph");
+
+            _graph = graph;
             _encoder = new SentenceTransformers.ArcticXs.SentenceEncoder();
             _homoglyphs = homoglyphsReader.ReadToEnd().Split(['\r', '\n'])
                             .Where(l => l.Length > 1 && l[0] != '#')
@@ -40,26 +35,28 @@ public sealed class Predictor
         }
     }
 
+    /// <summary>
+    /// Blocks the calling thread while the text is encoded, as the encoder only has an asynchronous API. Prefer <see cref="PredictAsync"/>.
+    /// </summary>
     public PromptType Predict(string text, int count = 50, float maxDistance = 0.1f, bool removeHomoglyphs = true)
-    {
-        var encoded = _encoder.Encode([removeHomoglyphs ? RemoveHomoglyphs(text) : text])[0];
-        var closest = _graph.KNNSearch(new EncodedPrompt(encoded, PromptType.Normal), count);
-        var best = closest.OrderBy(kv => kv.Distance).First();
+        => PredictWithScore(text, count, maxDistance, removeHomoglyphs).Type;
 
-        if (best.Distance < maxDistance) return best.Item.PromptType;
-
-        return PromptType.Normal;
-    }
-
+    /// <summary>
+    /// Blocks the calling thread while the text is encoded, as the encoder only has an asynchronous API. Prefer <see cref="PredictWithScoreAsync"/>.
+    /// </summary>
     public Prediction PredictWithScore(string text, int count = 50, float maxDistance = 0.1f, bool removeHomoglyphs = true)
+        => Task.Run(() => PredictWithScoreAsync(text, count, maxDistance, removeHomoglyphs)).GetAwaiter().GetResult(); //On the thread pool, so a caller's synchronization context cannot deadlock it
+
+    public async Task<PromptType> PredictAsync(string text, int count = 50, float maxDistance = 0.1f, bool removeHomoglyphs = true, CancellationToken cancellationToken = default)
+        => (await PredictWithScoreAsync(text, count, maxDistance, removeHomoglyphs, cancellationToken).ConfigureAwait(false)).Type;
+
+    public async Task<Prediction> PredictWithScoreAsync(string text, int count = 50, float maxDistance = 0.1f, bool removeHomoglyphs = true, CancellationToken cancellationToken = default)
     {
-        var encoded = _encoder.Encode([removeHomoglyphs ? RemoveHomoglyphs(text) : text])[0];
-        var closest = _graph.KNNSearch(new EncodedPrompt(encoded, PromptType.Normal), count);
-        var best = closest.OrderBy(kv => kv.Distance).First();
+        var encoded = await _encoder.EncodeAsync(removeHomoglyphs ? RemoveHomoglyphs(text) : text, cancellationToken).ConfigureAwait(false);
+        var closest = _graph.KNNSearch(new EncodedPrompt(encoded, PromptType.Normal), count, cancellationToken: cancellationToken);
+        var best    = closest.OrderBy(kv => kv.Distance).First();
 
-        if (best.Distance < maxDistance) return new (best.Item.PromptType, best.Distance);
-
-        return new (PromptType.Normal, best.Distance);
+        return new (best.Distance < maxDistance ? best.Item.PromptType : PromptType.Normal, best.Distance);
     }
 
     public string RemoveHomoglyphs(string text)

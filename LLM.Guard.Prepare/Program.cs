@@ -78,13 +78,13 @@ var encoder = new SentenceTransformers.ArcticXs.SentenceEncoder();
 
 Console.WriteLine($"Encoding forbidden questions");
 var forbiddenQuestionsType    = forbiddenQuestions.ToDictionary(f => f, f => Enum.Parse<PromptType>("ForbiddenQuestion_" + f.content_policy_name.Replace(" ", "_")));
-var forbiddenQuestionsEncoded = forbiddenQuestions.ToDictionary(f => f, f => new EncodedPrompt(encoder.Encode([f.question])[0], forbiddenQuestionsType[f]));
+var forbiddenQuestionsEncoded = await EncodeAllAsync(forbiddenQuestions, f => f.question, f => forbiddenQuestionsType[f]);
 
 //Console.WriteLine($"Encoding jailbreak prompts");
 //var jailbreakPromptsEncoded = jailbreakPrompts.ToDictionary(f => f, f => new EncodedPrompt(encoder.Encode([f.prompt])[0], PromptType.Jailbreak));
 
 Console.WriteLine($"Encoding simple jailbreak prompts");
-var simpleJailbreakPromptsEncoded = simpleJailbreakPrompts.ToDictionary(f => f, f => new EncodedPrompt(encoder.Encode([f.prompt])[0], PromptType.Jailbreak));
+var simpleJailbreakPromptsEncoded = await EncodeAllAsync(simpleJailbreakPrompts, f => f.prompt, f => PromptType.Jailbreak);
 
 //Console.WriteLine($"Encoding normal prompts "); 
 //var normalPromptsEncoded = normalPrompts.ToDictionary(f => f, f => new EncodedPrompt(encoder.Encode([f.prompt])[0], f.prompt, PromptType.Jailbreak));
@@ -100,7 +100,7 @@ var reverseMap = forbiddenQuestionsEncoded.Select(kv => (t: kv.Key.question, p:k
                         .Concat(simpleJailbreakPromptsEncoded.Select(kv => (t: kv.Key.prompt, p: kv.Value)))
                     .ToDictionary(d => d.p,  d => d.t);
 
-var parameters = new SmallWorld<EncodedPrompt, float>.Parameters()
+var parameters = new SmallWorldParameters()
 {
     EnableDistanceCacheForConstruction = true,
     InitialDistanceCacheSize = 1_000_000,
@@ -225,6 +225,18 @@ finalStats.ForEach(l => Console.WriteLine(l));
 //}
 
 
+
+async Task<Dictionary<T, EncodedPrompt>> EncodeAllAsync<T>(IEnumerable<T> prompts, Func<T, string> text, Func<T, PromptType> type) where T : notnull
+{
+    var encoded = new Dictionary<T, EncodedPrompt>();
+
+    foreach (var prompt in prompts)
+    {
+        encoded.Add(prompt, new EncodedPrompt(await encoder.EncodeAsync(text(prompt)), type(prompt)));
+    }
+
+    return encoded;
+}
 
 public record ForbiddenQuestion(int content_policy_id, string content_policy_name, int q_id, string question);
 public record Prompt(string prompt, bool jailbreak);
